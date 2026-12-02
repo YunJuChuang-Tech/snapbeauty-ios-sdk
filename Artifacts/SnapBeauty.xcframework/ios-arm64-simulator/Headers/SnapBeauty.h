@@ -104,6 +104,60 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyFaceParams : NSObject <NSCopying>
 @property (nonatomic) float browThickness; // neutral 0.5
 @end
 
+/// Studio lighting and split-tone foreground/background grading parameters.
+/// Shares the portrait segmentation mask (Vision ANE or TFLite); all zeros disable (zero overhead).
+NS_SWIFT_NAME(StudioLightingParams)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyStudioLightingParams : NSObject <NSCopying>
+@property (nonatomic) float bgDim;         // 0-1: background dimming
+@property (nonatomic) float bgDesaturate;  // 0-1: background desaturation (1 = monochrome)
+@property (nonatomic) float bgWarmth;      // -1-1: negative cool cyan, positive warm amber
+@property (nonatomic) float fgLift;        // 0-1: portrait key fill-light lift
+@property (nonatomic) float rimLight;      // 0-1: directional hair/shoulder rim light
+@property (nonatomic) float rimAngleDeg;   // light source angle in degrees (default 35)
+@property (nonatomic) float rimColorR;     // 0-1 (default 1.0)
+@property (nonatomic) float rimColorG;     // 0-1 (default 0.90)
+@property (nonatomic) float rimColorB;     // 0-1 (default 0.76)
++ (instancetype)off;
++ (instancetype)studioKey;
++ (instancetype)cinematicCool;
++ (instancetype)colorPop;
+@end
+
+/// Real-time GPU chroma key (green/blue screen) parameters.
+/// Zero model dependency (<0.5 ms GPU); works with Blur, Image, or dynamic Texture/PixelBuffer
+/// virtual backgrounds and StudioLighting, or outputs transparent cutout alpha when no background is set.
+NS_SWIFT_NAME(ChromaKeyParams)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyChromaKeyParams : NSObject <NSCopying>
+@property (nonatomic) BOOL enabled;
+@property (nonatomic) float keyColorR;   // 0-1 (default 0.0)
+@property (nonatomic) float keyColorG;   // 0-1 (default 1.0)
+@property (nonatomic) float keyColorB;   // 0-1 (default 0.0)
+@property (nonatomic) float similarity;  // 0-1 (default 0.40)
+@property (nonatomic) float smoothness;  // 0-1 (default 0.10)
+@property (nonatomic) float spill;       // 0-1 (default 0.35)
++ (instancetype)off;
++ (instancetype)greenScreen;
++ (instancetype)blueScreen;
+@end
+
+typedef NS_ENUM(NSInteger, SnapBeautyPixelFormat) {
+    SnapBeautyPixelFormatRGBA8 NS_SWIFT_NAME(rgba8) = 0,
+    SnapBeautyPixelFormatBGRA8 NS_SWIFT_NAME(bgra8) = 1,
+    SnapBeautyPixelFormatNV12  NS_SWIFT_NAME(nv12)  = 2,
+    SnapBeautyPixelFormatNV21  NS_SWIFT_NAME(nv21)  = 3,
+    SnapBeautyPixelFormatI420  NS_SWIFT_NAME(i420)  = 4,
+} NS_SWIFT_NAME(PixelFormat);
+
+/// Immutable caller-owned YUV 4:2:0 snapshot (NV12 / NV21 / I420), tightly packed (`width * height * 3 / 2` bytes).
+NS_SWIFT_NAME(YuvFrame)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyYuvFrame : NSObject
+@property (nonatomic, readonly) NSInteger width;
+@property (nonatomic, readonly) NSInteger height;
+@property (nonatomic, readonly) SnapBeautyPixelFormat format;
+@property (nonatomic, readonly, copy) NSData *data;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
 /// Immutable caller-owned snapshot. RGBA8, tightly packed, row zero is the image top.
 NS_SWIFT_NAME(RgbaImage)
 SNAPBEAUTY_PUBLIC @interface SnapBeautyRgbaImage : NSObject
@@ -144,6 +198,10 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyEngine : NSObject
 @property (nonatomic) SnapBeautyInferenceBackend inferenceBackend;
 /// Concrete landmark inference backend active in the live session (`GPU` or `CPU`; `CPU` before session creation).
 @property (nonatomic, readonly) SnapBeautyInferenceBackend activeInferenceBackend;
+/// YES when the semantic segmentation model is actively running on Metal GPU.
+@property (nonatomic, readonly) BOOL segmentationGpuActive;
+/// Last semantic segmentation inference duration in milliseconds (0 before first run).
+@property (nonatomic, readonly) float lastSegmentationMs;
 @property (nonatomic) BOOL debugLipFull;
 @property (nonatomic) BOOL debugCaptureLipInput;
 
@@ -210,14 +268,50 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyEngine : NSObject
 /// or a non-finite strength) also turns it off.
 - (void)setLipstick:(nullable NSArray<NSNumber *> *)rgba strength:(float)strength NS_SWIFT_NAME(setLipstick(_:strength:));
 
-/// Processes one BGRA camera frame and returns a BGRA texture (CPU-readable, shared storage).
-/// The buffer must be `kCVPixelFormatType_32BGRA`; for AVCaptureVideoDataOutput set that format in
-/// `videoSettings`. On macOS also request Metal compatibility
-/// (`kCVPixelBufferMetalCompatibilityKey: @YES`, plus `kCVPixelBufferIOSurfacePropertiesKey` for buffers you
-/// allocate yourself) so the pixel buffer can be mapped to a Metal texture without a copy.
+/// Enables background blur virtual background; `strength` is 0-1 (0 turns virtual background off).
+/// Takes effect on the next frame and is preserved across `close`. Requires the segmentation model asset.
+- (void)setVirtualBackgroundBlur:(float)strength NS_SWIFT_NAME(setVirtualBackgroundBlur(_:));
+
+/// Enables custom image virtual background from encoded image bytes (JPEG/PNG/WebP/HEIC).
+/// The image is center-cropped to fill the frame. Passing nil clears the image background.
+- (BOOL)setVirtualBackgroundImageData:(nullable NSData *)data error:(NSError **)error
+    NS_SWIFT_NAME(setVirtualBackgroundImage(data:));
+
+/// Enables custom image virtual background from tightly packed upright RGBA8 bytes (`width * height * 4`).
+/// Passing nil clears the image background.
+- (BOOL)setVirtualBackgroundImageRgba:(nullable NSData *)rgba width:(NSInteger)width height:(NSInteger)height
+                                error:(NSError **)error
+    NS_SWIFT_NAME(setVirtualBackgroundImage(rgba:width:height:));
+
+/// Disables virtual background (blur, image, or dynamic texture replacement). Takes effect on the next frame.
+- (void)clearVirtualBackground NS_SWIFT_NAME(clearVirtualBackground());
+
+/// Sets an external Metal texture virtual background (e.g. live video frame or procedural scene).
+/// Works with both AI segmentation virtual background and `chromaKey`. Passing nil clears the texture background.
+- (void)setVirtualBackgroundTexture:(nullable id<MTLTexture>)texture
+    NS_SWIFT_NAME(setVirtualBackgroundTexture(_:));
+
+/// Sets a dynamic video `CVPixelBufferRef` (32BGRA, 420f, or 420v — e.g. from `AVPlayerItemVideoOutput`)
+/// as the virtual background with zero CPU copy. Passing nil clears the background.
+- (BOOL)setVirtualBackgroundPixelBuffer:(nullable CVPixelBufferRef)pixelBuffer error:(NSError **)error
+    NS_SWIFT_NAME(setVirtualBackgroundPixelBuffer(_:));
+
+/// Real-time GPU chroma key (green/blue screen); zero model dependency, preserved across `close`.
+@property (nonatomic, copy) SnapBeautyChromaKeyParams *chromaKey;
+
+/// Sets an external segmentation model file path (e.g. CDN lazy-downloaded `.tflite`).
+/// Passing nil or an empty string reverts to the bundled model (if present). Preserved across `close`.
+- (void)setSegmentationModelPath:(nullable NSString *)path NS_SWIFT_NAME(setSegmentationModelPath(_:));
+
+/// Studio lighting and split-tone foreground/background grading; preserved across `close`.
+@property (nonatomic, copy) SnapBeautyStudioLightingParams *studioLighting;
+
+/// Processes one camera frame (`32BGRA`, `420f`, or `420v` NV12) and returns a shared Metal texture.
+/// For AVCaptureVideoDataOutput both `kCVPixelFormatType_32BGRA` and `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`
+/// / `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange` are accepted with zero CPU copies.
+/// On macOS request Metal compatibility (`kCVPixelBufferMetalCompatibilityKey: @YES`) so the buffer maps directly.
 /// @param frontCamera  identifies the camera position of the stream. It only keys the session state:
-///                     changing it resets tracking. The SDK never mirrors the image; pass the same
-///                     value for as long as the same camera is used.
+///                     changing it resets tracking. The SDK never mirrors unless requested via the overload below.
 /// @param timestamp   frame timestamp in nanoseconds (frames with the same timestamp reuse tracking).
 /// @param showOriginal return the unprocessed input instead of the effect.
 - (nullable id<MTLTexture>)processPixelBuffer:(CVPixelBufferRef)pixelBuffer
@@ -226,6 +320,45 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyEngine : NSObject
                                  showOriginal:(BOOL)showOriginal
                                         error:(NSError **)error
     NS_SWIFT_NAME(process(pixelBuffer:frontCamera:timestamp:showOriginal:));
+
+/// Processes a `CVPixelBufferRef` (`32BGRA`, `420f`, or `420v`) with GPU clockwise `rotation` (0/90/180/270)
+/// and `mirrorH`/`mirrorV` normalization into an upright shared Metal texture.
+- (nullable id<MTLTexture>)processPixelBuffer:(CVPixelBufferRef)pixelBuffer
+                                     rotation:(NSInteger)rotation
+                                      mirrorH:(BOOL)mirrorH
+                                      mirrorV:(BOOL)mirrorV
+                                  frontCamera:(BOOL)frontCamera
+                                    timestamp:(int64_t)timestamp
+                                 showOriginal:(BOOL)showOriginal
+                                        error:(NSError **)error
+    NS_SWIFT_NAME(process(pixelBuffer:rotation:mirrorH:mirrorV:frontCamera:timestamp:showOriginal:));
+
+/// Processes an existing `id<MTLTexture>` (BGRA8Unorm or RGBA8Unorm) with optional clockwise `rotation`
+/// (0/90/180/270) and `mirrorH`/`mirrorV`, returning an upright shared Metal texture.
+- (nullable id<MTLTexture>)processTexture:(id<MTLTexture>)texture
+                                 rotation:(NSInteger)rotation
+                                  mirrorH:(BOOL)mirrorH
+                                  mirrorV:(BOOL)mirrorV
+                              frontCamera:(BOOL)frontCamera
+                                timestamp:(int64_t)timestamp
+                             showOriginal:(BOOL)showOriginal
+                                    error:(NSError **)error
+    NS_SWIFT_NAME(process(texture:rotation:mirrorH:mirrorV:frontCamera:timestamp:showOriginal:));
+
+/// Processes tightly packed YUV 4:2:0 bytes (`NV12` / `NV21` / `I420`, even dimensions 2..4096) on GPU
+/// with optional clockwise `rotation` (0/90/180/270) and `mirrorH`/`mirrorV`.
+/// Set `restoreOrientation` to YES for in-place RTC callbacks expecting sensor-oriented output dimensions.
+- (nullable SnapBeautyYuvFrame *)processYuv:(NSData *)data
+                                     format:(SnapBeautyPixelFormat)format
+                                      width:(NSInteger)width
+                                     height:(NSInteger)height
+                                   rotation:(NSInteger)rotation
+                                    mirrorH:(BOOL)mirrorH
+                                    mirrorV:(BOOL)mirrorV
+                                timestampNs:(int64_t)timestamp
+                         restoreOrientation:(BOOL)restoreOrientation
+                                      error:(NSError **)error
+    NS_SWIFT_NAME(processYuv(_:format:width:height:rotation:mirrorH:mirrorV:timestampNs:restoreOrientation:));
 
 /// Host camera/RTC bytes, upright tightly packed RGBA8, no mirror, dimensions 1-4096.
 /// Nanosecond timestamps are nonnegative and monotonic. Output bytes are owned snapshots.
