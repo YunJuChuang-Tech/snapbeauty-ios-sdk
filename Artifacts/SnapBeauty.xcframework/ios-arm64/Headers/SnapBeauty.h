@@ -1,6 +1,7 @@
 // SnapBeauty iOS SDK public interface (Objective-C; imported as Swift module `SnapBeauty`).
 // Not thread-safe: use one engine from one queue.
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
 
@@ -140,6 +141,49 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyChromaKeyParams : NSObject <NSCopying>
 + (instancetype)blueScreen;
 @end
 
+/// Model-free real-time GPU low-light video enhancement parameters (Retinex shadow lift + 16-bit EMA auto-metering
+/// + spatial/temporal denoise + exposure/temperature). Runs before face tracking and beauty; default OFF (zero overhead).
+NS_SWIFT_NAME(LowLightParams)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyLowLightParams : NSObject <NSCopying>
+@property (nonatomic) BOOL enabled;
+@property (nonatomic) float strength;
+@property (nonatomic) BOOL autoAdapt;
+@property (nonatomic) float denoise;
+@property (nonatomic) float exposure;
+@property (nonatomic) float temperature;
++ (instancetype)off;
++ (instancetype)autoEnhance NS_SWIFT_NAME(auto);
++ (instancetype)night;
++ (instancetype)backlit;
+@end
+
+/// Unified Douyin-style eye makeup parameters bundling eyeshadow, aegyo-sal (卧蚕), and procedural GPU natural contact lens (自然美瞳).
+/// Default OFF (zero overhead). Overrides only the eye layer of any active whole-face style, independent of `makeup` strength.
+NS_SWIFT_NAME(EyeMakeupParams)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyEyeMakeupParams : NSObject <NSCopying>
+/// Preset ("daily"/"sweet"/"smoky"/"glam"/"cool"/"forest") or numeric eyeshadow id "1".."22", or nil/empty for lens-only.
+@property (nonatomic, copy, nullable) NSString *styleId NS_SWIFT_NAME(id);
+/// Master strength in [0, 1]; 0 turns eye makeup off.
+@property (nonatomic) float strength;
+/// Relative eyeshadow multiplier in [0, 1] (default 1.0).
+@property (nonatomic) float eyeshadowScale;
+/// Relative aegyo-sal multiplier in [0, 1] (default 1.0); combined via max with `skin.aegyoSal`.
+@property (nonatomic) float aegyoSalScale;
+/// Natural contact lens shade: nil/empty follows preset, @"none" disables lens, or
+/// @"amber_brown" / @"milk_tea" / @"mist_gray" / @"hazel_gold" / @"ocean_blue" / @"olive_green".
+@property (nonatomic, copy, nullable) NSString *contactLensId;
+/// Relative natural contact lens multiplier in [0, 1] (default 1.0).
+@property (nonatomic) float contactLensScale;
++ (instancetype)off;
++ (instancetype)daily;
++ (instancetype)sweet;
++ (instancetype)smoky;
++ (instancetype)glam;
++ (instancetype)cool;
++ (instancetype)forest;
++ (instancetype)contactLensOnly:(NSString *)lensId strength:(float)strength NS_SWIFT_NAME(contactLensOnly(_:strength:));
+@end
+
 typedef NS_ENUM(NSInteger, SnapBeautyPixelFormat) {
     SnapBeautyPixelFormatRGBA8 NS_SWIFT_NAME(rgba8) = 0,
     SnapBeautyPixelFormatBGRA8 NS_SWIFT_NAME(bgra8) = 1,
@@ -164,6 +208,32 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyRgbaImage : NSObject
 @property (nonatomic, readonly) NSInteger width;
 @property (nonatomic, readonly) NSInteger height;
 @property (nonatomic, readonly, copy) NSData *data;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+/// Sanitized per-face semantic anchors, head pose, and interaction states.
+/// All coordinates are normalized [0, 1] in upright frame space (top-left origin); Euler angles are in degrees.
+/// Never exposes raw internal 468 landmarks.
+NS_SWIFT_NAME(FaceAnchor)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyFaceAnchor : NSObject
+@property (nonatomic, readonly) NSInteger faceId;
+@property (nonatomic, readonly) CGRect rect;
+@property (nonatomic, readonly) CGPoint foreheadTop;
+@property (nonatomic, readonly) CGPoint browCenter;
+@property (nonatomic, readonly) CGPoint leftEye;
+@property (nonatomic, readonly) CGPoint rightEye;
+@property (nonatomic, readonly) CGPoint eyesCenter;
+@property (nonatomic, readonly) CGPoint noseTip;
+@property (nonatomic, readonly) CGPoint mouthCenter;
+@property (nonatomic, readonly) CGPoint chin;
+@property (nonatomic, readonly) CGPoint leftCheek;
+@property (nonatomic, readonly) CGPoint rightCheek;
+@property (nonatomic, readonly) float yaw;
+@property (nonatomic, readonly) float pitch;
+@property (nonatomic, readonly) float roll;
+@property (nonatomic, readonly) BOOL mouthOpen;
+@property (nonatomic, readonly) BOOL eyeBlink;
+@property (nonatomic, readonly) BOOL headNod;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -268,6 +338,23 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyEngine : NSObject
 /// or a non-finite strength) also turns it off.
 - (void)setLipstick:(nullable NSArray<NSNumber *> *)rgba strength:(float)strength NS_SWIFT_NAME(setLipstick(_:strength:));
 
+/// Sets standalone blush ("peach"/"rose"/"sunburn"/"tipsy"/"apricot"/"berry" or "1".."24").
+/// Overrides only the blush layer of any active makeup style and ignores makeup strength.
+/// Passing nil, empty string, or strength <= 0 turns it off and restores the style's own blush. Preserved across `close`.
+- (void)setBlush:(nullable NSString *)blushId strength:(float)strength NS_SWIFT_NAME(setBlush(_:strength:));
+
+/// Sets standalone eyebrow ("natural"/"soft"/"wild"/"arch"/"fine"/"bold" or "1".."19").
+/// Overrides only the eyebrow layer of any active makeup style and ignores makeup strength.
+/// Passing nil, empty string, or strength <= 0 turns it off and restores the style's own eyebrow. Preserved across `close`.
+- (void)setEyebrow:(nullable NSString *)eyebrowId strength:(float)strength NS_SWIFT_NAME(setEyebrow(_:strength:));
+
+/// Shorthand for unified Douyin-style eye makeup ("daily"/"sweet"/"smoky"/"glam"/"cool"/"forest" or "1".."22").
+/// Passing nil, empty string, or strength <= 0 turns eye makeup off. Preserved across `close`.
+- (void)setEyeMakeup:(nullable NSString *)eyeMakeupId strength:(float)strength NS_SWIFT_NAME(setEyeMakeup(_:strength:));
+
+/// Detailed unified eye makeup controls (eyeshadow + aegyo-sal + procedural GPU natural contact lens); preserved across `close`.
+@property (nonatomic, copy) SnapBeautyEyeMakeupParams *eyeMakeup;
+
 /// Enables background blur virtual background; `strength` is 0-1 (0 turns virtual background off).
 /// Takes effect on the next frame and is preserved across `close`. Requires the segmentation model asset.
 - (void)setVirtualBackgroundBlur:(float)strength NS_SWIFT_NAME(setVirtualBackgroundBlur(_:));
@@ -305,6 +392,21 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyEngine : NSObject
 
 /// Studio lighting and split-tone foreground/background grading; preserved across `close`.
 @property (nonatomic, copy) SnapBeautyStudioLightingParams *studioLighting;
+
+/// Model-free GPU low-light video enhancement (runs before face tracking & beauty); preserved across `close`.
+@property (nonatomic, copy) SnapBeautyLowLightParams *lowLightEnhance;
+
+/// Loads a 2D sticker / facial pendant pack from a directory containing `config.json` and `frames/*.png`
+/// (or a direct `config.json` path). Passing nil or an empty string clears the sticker. Preserved across `close`.
+- (BOOL)setStickerPath:(nullable NSString *)path error:(NSError **)error NS_SWIFT_NAME(setSticker(_:));
+
+/// Clears the active 2D sticker / facial pendant.
+- (void)clearSticker NS_SWIFT_NAME(clearSticker());
+
+/// Sets a lightweight per-frame callback receiving sanitized `FaceAnchor` data for each tracked face.
+/// Pass nil to disable. Preserved across `close`.
+- (void)setFaceAnchorListener:(nullable void (^)(NSArray<SnapBeautyFaceAnchor *> *anchors))listener
+    NS_SWIFT_NAME(setFaceAnchorListener(_:));
 
 /// Processes one camera frame (`32BGRA`, `420f`, or `420v` NV12) and returns a shared Metal texture.
 /// For AVCaptureVideoDataOutput both `kCVPixelFormatType_32BGRA` and `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`
