@@ -237,6 +237,48 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyFaceAnchor : NSObject
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
+typedef NS_ENUM(NSInteger, SnapBeautyHandGesture) {
+    SnapBeautyHandGestureNone NS_SWIFT_NAME(none) = 0,
+    SnapBeautyHandGestureFingerHeart NS_SWIFT_NAME(fingerHeart) = 1,
+    SnapBeautyHandGestureTwoHandHeart NS_SWIFT_NAME(twoHandHeart) = 2,
+    SnapBeautyHandGestureVictory NS_SWIFT_NAME(victory) = 3,
+    SnapBeautyHandGestureThumbsUp NS_SWIFT_NAME(thumbsUp) = 4,
+    SnapBeautyHandGestureOk NS_SWIFT_NAME(ok) = 5,
+    SnapBeautyHandGestureOpenPalm NS_SWIFT_NAME(openPalm) = 6,
+    SnapBeautyHandGestureFist NS_SWIFT_NAME(fist) = 7,
+    SnapBeautyHandGesturePointUp NS_SWIFT_NAME(pointUp) = 8,
+    SnapBeautyHandGestureLoveYou NS_SWIFT_NAME(loveYou) = 9,
+    SnapBeautyHandGestureSixSixSix NS_SWIFT_NAME(sixSixSix) = 10,
+    SnapBeautyHandGesturePistol NS_SWIFT_NAME(pistol) = 11,
+    SnapBeautyHandGestureFistPalm NS_SWIFT_NAME(fistPalm) = 12,
+    SnapBeautyHandGestureNamaste NS_SWIFT_NAME(namaste) = 13,
+} NS_SWIFT_NAME(HandGesture);
+
+typedef NS_ENUM(NSInteger, SnapBeautyHandedness) {
+    SnapBeautyHandednessUnknown NS_SWIFT_NAME(unknown) = 0,
+    SnapBeautyHandednessLeft NS_SWIFT_NAME(left) = 1,
+    SnapBeautyHandednessRight NS_SWIFT_NAME(right) = 2,
+} NS_SWIFT_NAME(Handedness);
+
+/// Sanitized per-hand semantic anchors and debounced gesture state.
+/// All coordinates are normalized [0, 1] in upright frame space (top-left origin).
+/// Never exposes raw internal 21 hand landmarks.
+NS_SWIFT_NAME(HandAnchor)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyHandAnchor : NSObject
+@property (nonatomic, readonly) NSInteger handId;
+@property (nonatomic, readonly) SnapBeautyHandedness handedness;
+@property (nonatomic, readonly) float score;
+@property (nonatomic, readonly) CGRect rect;
+@property (nonatomic, readonly) CGPoint wrist;
+@property (nonatomic, readonly) CGPoint palmCenter;
+@property (nonatomic, readonly) CGPoint thumbTip;
+@property (nonatomic, readonly) CGPoint indexTip;
+@property (nonatomic, readonly) CGPoint heartCenter;
+@property (nonatomic, readonly) SnapBeautyHandGesture gesture;
+@property (nonatomic, readonly) float gestureConfidence;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
 typedef NS_ENUM(NSInteger, SnapBeautyInferenceBackend) {
     /// Default: automatically uses Metal GPU when the optional `SnapBeautyGPU` dependency is linked,
     /// and uses XNNPACK CPU otherwise.
@@ -407,6 +449,17 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyEngine : NSObject
 /// Pass nil to disable. Preserved across `close`.
 - (void)setFaceAnchorListener:(nullable void (^)(NSArray<SnapBeautyFaceAnchor *> *anchors))listener
     NS_SWIFT_NAME(setFaceAnchorListener(_:));
+
+/// Optional encrypted SnapBeauty hand resource bundle path (e.g. `snapbeauty_hand.bundle`,
+/// SBB1 container with embedded `manifest.json`, decrypted strictly in RAM).
+/// On iOS 15+ / macOS 12+ Apple Vision ANE is used automatically when nil/empty (zero model size).
+/// Preserved across `close`.
+- (void)setHandBundle:(nullable NSString *)path NS_SWIFT_NAME(setHandBundle(_:));
+
+/// Sets a lightweight per-frame callback receiving sanitized `HandAnchor` and debounced gesture data.
+/// Requires the `Makeup` license feature. Pass nil to disable (zero idle overhead). Preserved across `close`.
+- (void)setHandAnchorListener:(nullable void (^)(NSArray<SnapBeautyHandAnchor *> *anchors))listener
+    NS_SWIFT_NAME(setHandAnchorListener(_:));
 
 /// Processes one camera frame (`32BGRA`, `420f`, or `420v` NV12) and returns a shared Metal texture.
 /// For AVCaptureVideoDataOutput both `kCVPixelFormatType_32BGRA` and `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`
