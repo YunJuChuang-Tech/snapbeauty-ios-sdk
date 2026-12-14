@@ -279,6 +279,34 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyHandAnchor : NSObject
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
+/// Rendering mode for built-in cross-platform 3D glTF/VRM avatar rendering.
+typedef NS_ENUM(NSInteger, SnapBeautyAvatarMode) {
+    SnapBeautyAvatarModeOff NS_SWIFT_NAME(off) = 0,
+    SnapBeautyAvatarModeReplaceBg NS_SWIFT_NAME(replaceBg) = 1,
+    SnapBeautyAvatarModeHeadOverlay NS_SWIFT_NAME(headOverlay) = 2,
+} NS_SWIFT_NAME(AvatarMode);
+
+/// 52-dimensional MediaPipe/ARKit-compatible facial blendshape weights and 6DoF rigid head pose
+/// for driving 3D avatars.
+NS_SWIFT_NAME(FaceBlendshape)
+SNAPBEAUTY_PUBLIC @interface SnapBeautyFaceBlendshape : NSObject
+@property (nonatomic, readonly) NSInteger faceId;
+@property (nonatomic, readonly) float confidence;
+/// 52 coefficients in [0, 1]; index 0 is `_neutral`.
+@property (nonatomic, readonly, copy) NSArray<NSNumber *> *blendshapes;
+/// Column-major 4x4 right-handed head transform matrix (16 floats).
+@property (nonatomic, readonly, copy) NSArray<NSNumber *> *headMatrix;
+@property (nonatomic, readonly) float yaw;
+@property (nonatomic, readonly) float pitch;
+@property (nonatomic, readonly) float roll;
+@property (nonatomic, readonly) float tx;
+@property (nonatomic, readonly) float ty;
+@property (nonatomic, readonly) float tz;
++ (NSArray<NSString *> *)blendshapeNames;
+- (float)weightForName:(NSString *)name NS_SWIFT_NAME(weight(for:));
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
 typedef NS_ENUM(NSInteger, SnapBeautyInferenceBackend) {
     /// Default: automatically uses Metal GPU when the optional `SnapBeautyGPU` dependency is linked,
     /// and uses XNNPACK CPU otherwise.
@@ -460,6 +488,26 @@ SNAPBEAUTY_PUBLIC @interface SnapBeautyEngine : NSObject
 /// Requires the `Makeup` license feature. Pass nil to disable (zero idle overhead). Preserved across `close`.
 - (void)setHandAnchorListener:(nullable void (^)(NSArray<SnapBeautyHandAnchor *> *anchors))listener
     NS_SWIFT_NAME(setHandAnchorListener(_:));
+
+/// Optional path to `face_blendshapes.tflite` or encrypted `SBB1` blendshape bundle (or directory containing it).
+/// Passing nil or empty string uses bundled asset or geometric fallback. Preserved across `close`.
+- (void)setBlendshapeModelPath:(nullable NSString *)path NS_SWIFT_NAME(setBlendshapeModelPath(_:));
+
+/// Registers a per-frame 52-dim ARKit-compatible Blendshape + 6DoF head pose callback for driving 3D avatars.
+/// Pass nil to disable (zero idle overhead). Preserved across `close`.
+- (void)setFaceBlendshapeListener:(nullable void (^)(NSArray<SnapBeautyFaceBlendshape *> *blendshapes))listener
+    NS_SWIFT_NAME(setFaceBlendshapeListener(_:));
+
+/// Loads a glTF 2.0 binary `.glb` / `.vrm` or encrypted `SBB1` 3D avatar bundle (or `":procedural"` test mesh)
+/// and enables built-in cross-platform 3D Metal rendering. Passing nil/empty or `SnapBeautyAvatarModeOff` clears it.
+/// Preserved across `close`.
+- (BOOL)setAvatarAsset:(nullable NSString *)path
+                  mode:(SnapBeautyAvatarMode)mode
+                 error:(NSError **)error
+    NS_SWIFT_NAME(setAvatarAsset(_:mode:));
+
+/// Disables built-in 3D avatar rendering and releases avatar GPU resources.
+- (void)clearAvatar NS_SWIFT_NAME(clearAvatar());
 
 /// Processes one camera frame (`32BGRA`, `420f`, or `420v` NV12) and returns a shared Metal texture.
 /// For AVCaptureVideoDataOutput both `kCVPixelFormatType_32BGRA` and `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`
