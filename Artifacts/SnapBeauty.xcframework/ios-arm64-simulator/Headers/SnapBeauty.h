@@ -33,7 +33,7 @@ NS_SWIFT_NAME(LicenseStatus)
 SNAPBEAUTY_PUBLIC @interface SnapBeautyLicenseStatus : NSObject
 @property (nonatomic, readonly) SnapBeautyLicenseCode code;
 @property (nonatomic, readonly) int64_t expiresAt; // Unix seconds
-@property (nonatomic, readonly) uint32_t featureBits; // beauty=1, makeup=2, multiface=4
+@property (nonatomic, readonly) uint32_t featureBits; // beauty_basic=1, makeup=2, multiface=4, background=8, sticker=16, gesture=32, avatar=64, beauty_shape=128, beauty_pro=256, filter=512
 @property (nonatomic, readonly, copy) NSSet<NSString *> *features;
 @property (nonatomic, readonly, copy) NSString *licenseId;
 @property (nonatomic, readonly) int64_t revision;
